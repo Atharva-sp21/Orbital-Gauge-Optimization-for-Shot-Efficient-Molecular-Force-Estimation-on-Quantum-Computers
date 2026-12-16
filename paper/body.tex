@@ -1,0 +1,190 @@
+\begin{abstract}
+Shot noise limits how many quantum-computed force labels a device can supply to a machine-learned force field. Commutators of the Hamiltonian with orbital-rotation generators have zero mean on any exact eigenstate, so adding them to a force operator, which amounts to changing the orbital connection (gauge), alters its shot variance but not its value. We fit the gauge coefficients by a convex program whose noise model comes from a classical CISD state or from pilot shots, show that the bias on an approximate state is linear in its orbital gradient, and benchmark only internal force components, since rigid-rotation components are pure gauge. Every scheme, ours and the baselines, is scored with coefficients, shifts and shot splits chosen without the exact state, against a 1\,mHa/bohr target on each component. Over @@NGEO@@ geometries of seven molecules and five active spaces of water (8 to 20 qubits), the gauge fit lowered the mean shot budget of every scheme it was added to. Combined with shifted double factorisation it needed @@HEAD_RANGE@@ fewer shots than the best of eight standard schemes for every system except N$_2$, where no gain was established; for water the gain grew from @@WATER_SMALL@@ at 12 to @@WATER_BIG@@ at 20 qubits. These are exact classical simulations; they show a lower measurement cost, not a quantum advantage.
+\end{abstract}
+
+\begin{IEEEkeywords}
+quantum computing, quantum chemistry, molecular forces, measurement reduction, control variates, machine-learned force fields
+\end{IEEEkeywords}
+
+\section{Introduction}
+Machine-learned force fields learn most efficiently from forces, which supply many labels per geometry~\cite{batzner2022}. Quantum computers are a prospective source of such labels for strongly correlated molecules~\cite{schuhmacher2022}, but each force component is the mean of a sum of Pauli strings estimated from finite shots. The shot count, rather than the qubit count, often limits how many geometries can be labelled. This paper has one goal: \emph{fewer shots per force label at a fixed precision, with the label's value unchanged.}
+
+Existing measurement reduction chooses \emph{how} to measure a given operator (Section~\ref{sec:related}). We instead change \emph{which} operator is measured, within a family whose members all have the same mean on the exact ground state. The family comes from a physical freedom: the force operator depends on an arbitrary rule for how orbitals move with the nuclei~\cite{helgaker1984,olsen1995}, and changes of that rule add commutators $[H,\hat\kappa_{pq}]$ of the Hamiltonian with orbital-rotation generators.
+
+Contributions:
+\begin{enumerate}
+\item The gauge-modified force operator, with three properties: exactness on any eigenstate, a bias on approximate states equal to a linear function of their orbital gradient, and the pure-gauge nature of rigid-rotation components (Section~\ref{sec:method}).
+\item A convex fit of the gauge coefficients from a CISD state or from pilot shots, with a no-loss fallback, and an allocation that meets a per-component precision target.
+\item A benchmark of internal force components against eight standard schemes at 8 to 20 qubits, in which every coefficient and shot allocation is chosen without the exact state, validated by sampled measurements, an independent solver and rotated geometries (Section~\ref{sec:exp}).
+\item Robustness tests and a force-field study showing that lower label noise gives a more accurate model at equal shots.
+\end{enumerate}
+
+\begin{figure*}[t]\centering
+\includegraphics[width=\textwidth]{fig_workflow.pdf}
+\caption{Workflow. The gauge fit is classical and takes seconds per geometry; the device measures the modified operator, whose mean on the exact ground state equals minus the force.}\label{fig:flow}
+\end{figure*}
+
+\section{Related work}\label{sec:related}
+\emph{Measurement reduction.} Commuting Pauli strings can be measured together, with qubit-wise (QWC) or fully commuting (FC) grouping~\cite{verteletskyi2020} and intermediate notions of commutativity~\cite{dalfavero2023,burns2024}; shots are allocated in proportion to each group's standard deviation~\cite{wecker2015}. Basis-rotation (double-factorised) measurement diagonalises low-rank factors of the two-electron tensor~\cite{huggins2021}, and fermionic classical shadows estimate all low-order fermionic observables from random matchgate circuits~\cite{zhao2021}. Symmetry shifts subtract operators whose mean is fixed by the electron number~\cite{loaiza2023}, and orbital rotations have been chosen to lower the one-norm of the Hamiltonian~\cite{koridon2021} or, with orbital compression, the measurement cost of orbital-optimised VQE~\cite{tao2026}. All of these fix the observable and change its decomposition or the measurement; the symmetry shift is the closest in spirit, using electron-number symmetry where we use orbital-rotation invariance.
+
+\emph{Forces and gradients on quantum computers.} O'Brien \emph{et al.} give efficient algorithms for energy gradients with a fixed orbital connection~\cite{obrien2022}. Hohenstein \emph{et al.} compute analytic nuclear gradients from reduced density matrices measured in a double-factorised basis~\cite{hohenstein2023}, and orbital-optimised VQE gradients have recently been measured on hardware~\cite{olarte2026}. These works fix the operator and optimise the algorithm or measurement around it; none optimises the connection itself for variance. An RDM-based approach measures shared quantities for all force components at once; we did not benchmark it directly, and it is the most important comparison left open.
+
+\emph{Control variates.} Adding zero-mean terms to cut variance is classical in Monte Carlo; zero-variance force estimators in quantum Monte Carlo are the closest physical analogue~\cite{assaraf2000,assaraf2003}. For quantum measurement, Oh proposes commutator control variates $[X,A]$, which vanish on states that commute with $X$, and validates them on solvable models~\cite{oh2026}; control variates have also been used to reduce the sampling overhead of probabilistic error cancellation~\cite{shyamsundar2025}. Our construction is a commutator control variate with $X=H$. What is specific to this work is the choice of the $A$'s as orbital-rotation generators, which ties the coefficients to the orbital connection of molecular force operators and gives them a physical meaning; a convex fit that accounts for grouping and per-component precision; the orbital-gradient form of the bias; the rigid-rotation result; and the application to force labels for learning. As far as our search found, this combination has not been reported; the search was limited, and the claim should be read accordingly.
+
+\section{Background}
+\subsection{Force operators}
+In an active space of $n$ spatial orbitals,
+\begin{equation}
+H=\sum_{pq}h_{pq}E_{pq}+\tfrac12\sum_{pqrs}g_{pqrs}\,(E_{pq}E_{rs}-\delta_{qr}E_{ps})+E_{\mathrm{c}},
+\end{equation}
+with $E_{pq}=\sum_\sigma a^\dagger_{p\sigma}a_{q\sigma}$. Atomic basis functions move with the nuclei, so differentiating $H$ with respect to a nuclear coordinate $x$ needs a connection between orbitals at neighbouring geometries~\cite{helgaker1984,olsen1995}. With the symmetric (L\"owdin) connection, reference orbitals $C$ become $C\,S(\delta)^{-1/2}$, where $S(\delta)$ is their overlap at the displaced geometry. For an exact eigenstate $\psi$ in the full orbital space the Hellmann--Feynman theorem gives the force $F_x=-\langle\psi|\partial_xH|\psi\rangle$. In a truncated active space this is the fixed-space derivative, without orbital response from outside the space.
+
+\subsection{Internal coordinates}
+Three of the $3N$ Cartesian components describe rigid translation and three (two for a linear molecule) rigid rotation. We measure the internal components $D_i=\sum_x U_{xi}\,\partial_xH$, where the columns of $U$ form an orthonormal basis of the orthogonal complement of the rigid translations and rotations, which has dimension $3N-6$ ($3N-5$ for a linear molecule). In practice we take $U$ from the row space of the Jacobian of all interatomic distances. This row space equals the complement wherever the Jacobian has full internal rank; that holds at generic non-planar geometries and for linear molecules, but can fail at special configurations, for example out-of-plane motions of a planar molecule with four or more atoms, whose distances change only to second order. We therefore asserted the rank at every geometry (all passed; smallest retained singular value relative to the largest: @@MIN_SV@@) and would otherwise construct the complement directly.
+
+\subsection{Two measures of measurement cost}
+Strings are partitioned into commuting groups $g$, with coefficient matrix $a_g$ (strings by components) and string covariance $G_g$ on the state. The single-shot variance of component $i$ in group $g$ is $v_{gi}=(a_g^\top G_g a_g)_{ii}$; with $S_g$ shots, $\operatorname{Var}(\hat F_i)=\sum_g v_{gi}/S_g$.
+
+\emph{Total variance.} Allocating $S_g\propto\sigma_g$ with $\sigma_g^2=\sum_i v_{gi}$~\cite{wecker2015} gives $\sum_i\operatorname{Var}(\hat F_i)=\mathcal{C}/S$ with $\mathcal{C}=(\sum_g\sigma_g)^2$. We use $\mathcal{C}$ as the objective of the gauge fit.
+
+\emph{Per-component budget.} A force label needs every component to a precision $\epsilon$. The budget $B(\epsilon)$ is the smallest $\sum_gS_g$ with $\max_i\operatorname{Var}(\hat F_i)\le\epsilon^2$. We allocate $S_g\propto(\sum_i\lambda_iv_{gi})^{1/2}$ and tune the weights $\lambda$ on the predicted variances by exponentiated-gradient steps; $\lambda$ uniform recovers the total-variance allocation, so the result is never worse. For double factorisation each component is measured separately and $B=\sum_i(\sum_l\sigma_{il})^2/\epsilon^2$, with $\sigma_{il}$ the standard deviation of factor $l$. Headline results use $B$ with $\epsilon=1$\,mHa/bohr.
+
+\emph{Practical versus oracle.} An \emph{oracle} cost uses the exact state both to choose coefficients and shots and to evaluate. A \emph{practical} cost chooses them from a surrogate (CISD or pilot shots) and evaluates on the exact state: for total variance, $(\sum_g\hat\sigma_g)\sum_g\sigma_g^2/\hat\sigma_g$, where $\hat\sigma_g$ is predicted. Every scheme in the headline comparison is scored practically, ours and the baselines alike: Pauli coefficients and shot splits, and double-factorisation shifts and shot splits, are chosen on the CISD state (or pilot shots) and evaluated on the exact state. There are two exceptions, both favouring the baseline: fermionic shadows, and at 18 and 20 qubits the natural-connection Pauli schemes, are scored as oracles. Neither was ever the cheapest standard scheme.
+
+\section{Method}\label{sec:method}
+\subsection{Gauge operators}
+For each active pair $p<q$ let $\hat\kappa_{pq}=E_{pq}-E_{qp}$ and
+\begin{equation}
+Q_{pq}=[H,\hat\kappa_{pq}]=\frac{d}{d\theta}\,e^{-\theta\hat\kappa_{pq}}He^{\theta\hat\kappa_{pq}}\Big|_{\theta=0}.
+\end{equation}
+$Q_{pq}$ is Hermitian and its integrals are the first-order rotated integrals, so it costs no more to build than $H$; there are $n(n-1)/2$ of them. The modified operator for internal component $i$ is
+\begin{equation}
+\tilde D_i(c)=D_i+\sum_{p<q}c_{i,pq}\,Q_{pq},\qquad \hat F_i=-\langle\tilde D_i(c)\rangle.
+\end{equation}
+
+\begin{proposition}[Exact-state invariance]
+If $H\psi=E\psi$, then $\langle\psi|\tilde D_i(c)|\psi\rangle=\langle\psi|D_i|\psi\rangle$ for every $c$.
+\end{proposition}
+\begin{proof}
+$\langle\psi|[H,\hat\kappa]|\psi\rangle=E\langle\hat\kappa\rangle-E\langle\hat\kappa\rangle=0$.
+\end{proof}
+Adding $c\,Q_{pq}$ is the first-order effect of rotating orbitals $p$ and $q$ by an extra angle $c\,\delta$ as the coordinate moves by $\delta$, so the coefficients select an orbital connection; the L\"owdin and natural~\cite{olsen1995} connections are points of this family.
+
+\begin{proposition}[Bias on an approximate state]
+For a normalised state $\phi$, $\langle\phi|Q_{pq}|\phi\rangle=\partial_\theta E_\phi(\theta)|_{0}$, the derivative of $\phi$'s energy when orbitals $p,q$ are rotated. The estimated force changes by
+\begin{equation*}
+\Delta\hat F_i=-\textstyle\sum_{p<q}c_{i,pq}\langle Q_{pq}\rangle_\phi,
+\end{equation*}
+which is linear in this orbital gradient and vanishes for states stationary under active rotations, including a closed-shell Hartree--Fock determinant.
+\end{proposition}
+\begin{proof}
+The first claim is the definition of $Q_{pq}$ evaluated on $\phi$; the sign follows from $\hat F_i=-\langle\tilde D_i\rangle$. For Hartree--Fock, occupied--virtual rotations are stationary by Brillouin's theorem, and other rotations leave the determinant unchanged.
+\end{proof}
+
+\begin{proposition}[Rigid rotations are pure gauge]
+If the active space is the full orbital space and the basis consists of complete angular-momentum shells, then for a rigid rotation direction $v$ of the nuclei, $\sum_xv_x\partial_xH$ is a linear combination of the $Q_{pq}$.
+\end{proposition}
+\begin{proof}
+A rigid rotation maps complete shells into themselves, so the rotated and the L\"owdin-connected orbitals span the same space and differ by an orbital rotation $e^{\theta\hat K}$. The Hamiltonian expressed in rotated orbitals is unchanged, so $H(\theta)=e^{-\theta\hat K}He^{\theta\hat K}$, whose derivative is $[H,\hat K]$.
+\end{proof}
+The gauge fit can therefore remove all noise of rigid-rotation components, which have zero exact mean. A benchmark over all $3N$ Cartesian components would credit the method with removing noise a practitioner would not measure, which is why we use internal components. For N$_2$ with frozen cores, where the proposition holds only approximately, the optimised rotation-component cost fell by more than four orders of magnitude.
+
+\begin{proposition}[Choice of internal basis]
+If the internal basis is changed by an orthogonal matrix, $U\to UO$, the grouping weights $\|a_{k\cdot}\|$, the total-variance cost and the optimal cost are unchanged, and optimal coefficients transform as $c\to cO$.
+\end{proposition}
+\begin{proof}
+Row norms and $\operatorname{tr}(r_g^\top G_gr_g)$ are invariant under $r_g\to r_gO$, and the map $c\to cO$ is a bijection of the feasible set.
+\end{proof}
+Invariance under a rigid rotation of the molecule additionally needs the reference orbitals to rotate with it. This fails when orbitals are degenerate, because the reference calculation then picks an arbitrary basis within each degenerate set, and the Pauli representation, the grouping and the double factorisation all depend on that basis. Proposition~4 therefore does not cover rotations of molecules with degenerate orbitals; Section~\ref{sec:pi} measures the effect for N$_2$.
+
+\subsection{Convex fit}
+We group the union of strings of $D_i$ and $Q_{pq}$, so every $c$ shares one grouping. In group $g$ the coefficients are $r_g(c)=A_g+B_gc$, and
+\begin{equation}
+\Phi(c)=\sum_g\sqrt{\operatorname{tr}\big(r_g(c)^\top G_g\,r_g(c)\big)}
+\end{equation}
+is convex, as a sum of seminorms of affine functions; $\mathcal{C}=\Phi^2$. We minimise $\Phi$ by iteratively reweighted least squares,
+\begin{equation}
+c\leftarrow-\Big(\sum_g\frac{B_g^\top G_gB_g}{s_g}+\epsilon I\Big)^{-1}\sum_g\frac{B_g^\top G_gA_g}{s_g},
+\end{equation}
+with $s_g=(\operatorname{tr}(r_g^\top G_gr_g)+\delta)^{1/2}$ at the current iterate. The constant $\delta=10^{-10}$ keeps $s_g>0$ for groups whose predicted noise vanishes, and $\epsilon=10^{-9}$ regularises the solve. The appendix shows that each step does not increase the $\delta$-smoothed objective. We compared the result with a second-order-cone solver (Section~\ref{sec:valid}).
+
+\subsection{No-loss fallback}\label{sec:fallback}
+The union grouping can be worse for the standard operator than the standard operator's own grouping. So we score three candidates with the surrogate: the optimised operator on the union grouping, the optimised operator regrouped, and the standard operator on its own grouping ($c=0$). The cheapest predicted candidate is used, so the predicted cost never exceeds the standard one; any loss can only come from surrogate error.
+
+\subsection{Surrogate noise models}
+$G_g$ depends on the unknown state. We use a classical CISD state, or, adaptively, covariances estimated from $m=100$ pilot shots per group on the device state. The pilot route uses the same regroup-and-fallback as the CISD route, so it measures three groupings (union, regrouped and standard) in turn; all pilot shots are counted in the budget. A string whose $m$ pilot outcomes were all equal is given the variance floor $4q(1-q)$ with $q=1/(m+2)$ (the add-one rule); without it such groups receive almost no shots and the budget can be wrong by orders of magnitude. We simulated the pilot route up to 16 qubits. By Proposition~1 a poor $G_g$ can only make $c$ suboptimal, never biased on the exact state.
+
+\subsection{Gauge fit for double factorisation}
+Double factorisation measures each component through an eigendecomposition of its two-electron tensor, so its cost is not convex in $c$. We either reuse the Pauli-fitted $c$, or minimise the per-component double-factorised cost directly with L-BFGS from two starts, using the CISD state.
+
+\subsection{Covariance-weighted learning}
+A model linear in parameters $\theta$ predicts internal forces $G(X_j)\theta$. With measured forces of known covariance $\Sigma_j$, we fit by generalised least squares with weights $(\Sigma_j+\varphi I)^{-1}$, where $\varphi$ is the model's noiseless residual variance, and a ridge penalty chosen on validation data.
+
+\section{Experiments}\label{sec:exp}
+\subsection{Setup}
+Integrals came from PySCF~\cite{pyscf2020}. The systems are H$_4$, H$_6$, H$_8$ and H$_{10}$ chains, H$_2$O, BeH$_2$ and N$_2$ in STO-3G (core frozen for the heavy atoms), and H$_2$O in 6-31G with 6 to 10 active orbitals, giving 8 to 20 qubits. Geometries were random distortions and rotations of a reference (@@GEO_RANGE@@ per system; Table~\ref{tab:main}). Derivative integrals used central differences with $\delta=10^{-3}$\,\AA. Costs were evaluated on the exact FCI or CASCI state. The eight standard schemes are: L\"owdin and natural~\cite{olsen1995} connections with QWC or FC greedy grouping; L\"owdin and natural with double factorisation~\cite{huggins2021} and optimised particle-number shifts~\cite{loaiza2023}; plain double factorisation; and fermionic shadows~\cite{zhao2021} (up to 12 qubits). Confidence intervals are 95\% bootstrap intervals of the geometric mean over geometries; $p$-values are two-sided Wilcoxon signed-rank tests on log cost ratios.
+
+\subsection{Validation}\label{sec:valid}
+@@VALIDATION@@
+
+\subsection{Main result}
+@@MAIN@@
+
+@@TABLE_MAIN@@
+
+@@FIG_PRACTICAL@@
+
+\subsection{Why exact-state fitting can lose: the grouping}
+@@FALLBACKTEXT@@
+
+\subsection{Scaling with system size}\label{sec:scale}
+@@SCALING@@
+
+\subsection{Measurement budget for a training set}
+@@RESOURCE@@
+
+\section{Robustness}\label{sec:robust}
+\subsection{Surrogate mismatch}\label{sec:surr}
+@@SURROGATE@@
+
+\subsection{Stretched bonds}
+@@STRETCH@@
+
+\subsection{Approximate quantum states}
+@@BIAS@@
+
+@@CONV@@
+
+\subsection{Where the saving comes from: N\texorpdfstring{$_2$}{2}}\label{sec:n2}
+@@N2TEXT@@
+
+\subsection{Degenerate orbitals and rotation sensitivity}\label{sec:pi}
+@@PITEXT@@
+
+\section{Cost and downstream benefit}
+\subsection{Classical cost}
+@@TIMING@@
+
+\subsection{Force-field learning}
+@@ML@@
+
+\section{Discussion and limitations}
+The gauge fit changes the operator, not the measurement scheme, and it lowered the mean shot budget of every scheme it was added to, though not at every single geometry. Its largest effect in absolute terms came from combining it with the strongest standard scheme, shifted double factorisation. Its gain over the best standard scheme is smaller than its same-scheme gain, and for N$_2$ the natural connection already sits close to the best gauge.
+
+\emph{Quantum advantage.} None of the systems here can show it: all are solved exactly on a laptop, and our costs come from exact classical simulation. Demonstrating advantage would need force labels for a system beyond exact classical treatment, at an accuracy no classical method reaches at lower cost, measured on hardware. The method lowers one of the costs on that path, by a factor that grew with active-space size for water.
+
+\emph{Limitations.} No hardware run was made. FC groups need entangling measurement circuits whose depth we did not count; QWC results avoid this. RDM-based gradient measurement~\cite{hohenstein2023}, which shares measurements across all components, was not benchmarked. Active-space forces omit orbital response from outside the space. The CISD surrogate grows steeply with system size; the pilot-shot alternative avoids it at a measured overhead. The saving falls for strongly correlated geometries, the regime where quantum hardware is most attractive, and this is a genuine loss of exploitable covariance rather than a surrogate failure. Finally, on approximate states the fit introduces a bias linear in the orbital gradient; it reduced the force error for ADAPT-VQE states in our tests, but this must be checked for each state-preparation method.
+
+\section{Conclusion}
+The orbital gauge of a quantum force operator is a free, physically meaningful choice that can be optimised for measurement cost. Fitted in seconds from a CISD state or pilot shots, the gauge keeps exactness on the ground state, removes rigid-rotation noise entirely, and, scored with surrogate-only choices and a per-component precision target, lowered the mean shot budget of every scheme tested and beat the best standard scheme for every system except N$_2$. Hardware runs, RDM-based baselines and larger strongly correlated systems are the next tests.
+
+\section*{Data and code availability}
+@@AVAIL@@
+
+\appendix
+\subsection*{Convergence of the reweighted fit}
+Let $\Phi(c)=\sum_g\|r_g(c)\|_{G_g}$ be the cost being minimised, with $\|M\|_G^2=\operatorname{tr}(M^\top GM)$ and $r_g$ affine in $c$, and let $c^\star$ be a minimiser. The iteration minimises the smoothed, regularised objective
+\[J(c)=\Phi_\delta(c)+\tfrac{\epsilon}{2}\|c\|^2,\qquad \Phi_\delta(c)=\sum_g\big(\|r_g(c)\|^2_{G_g}+\delta\big)^{1/2},\]
+with $\delta,\epsilon>0$. For $s>0$, $\sqrt a\le\frac{a}{2s}+\frac s2$ with equality at $a=s^2$. With $s_g=(\|r_g(c_t)\|^2_{G_g}+\delta)^{1/2}\ge\sqrt\delta$, summing gives a quadratic majoriser of $\Phi_\delta$ that touches it at $c_t$; the update $c_{t+1}$ minimises this majoriser plus $\frac\epsilon2\|c\|^2$, a positive-definite linear solve, so $J(c_{t+1})\le J(c_t)$ (majorise--minimise). Every weight $1/s_g$ is finite, including for groups with zero predicted noise. $J$ is strictly convex and coercive, so it has a unique minimiser $c_J$; $J(c_t)$ decreases monotonically, and since $J$ is smooth with a Lipschitz gradient on its sublevel sets, the iterates converge to $c_J$ (standard MM arguments). The minimiser of $J$ is not that of $\Phi$. Because $\Phi\le\Phi_\delta\le\Phi+n_g\sqrt\delta$ for $n_g$ groups,
+\[\Phi(c_J)\le J(c_J)\le J(c^\star)\le\Phi(c^\star)+n_g\sqrt\delta+\tfrac\epsilon2\|c^\star\|^2 .\]
+Our code uses $\delta=10^{-10}$ and $\epsilon=10^{-9}$, so both terms are small next to costs of order one, and stops when $\Phi_\delta$ changes by less than $10^{-6}$ in relative terms or after 60 iterations, so $c_t$ approximates $c_J$ rather than equalling it. The independent cone solver (Section~\ref{sec:valid}) bounds the actual gap, which was at most @@SOCP_GAP@@ in relative terms.

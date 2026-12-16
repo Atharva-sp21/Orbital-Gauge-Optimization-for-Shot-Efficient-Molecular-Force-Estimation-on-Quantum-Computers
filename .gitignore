@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*.pkl
+*.aux
+*.log
+*.out
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+paper/body_filled.tex
+paper/snippets.json
+models/
+records/
+paper/*.csv
+paper/surrogate.csv
