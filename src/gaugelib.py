@@ -399,24 +399,24 @@ def cost_of(groups, stats, R):
 
 def optimise_gauge(groups, stats, A, B, iters=60, tol=1e-6):
     """min over c of cost_of(A + B c): convex, solved by iteratively reweighted least squares."""
-    K = B.shape[1]
-    c = np.zeros((K, A.shape[1]))
-    last = np.inf
+    num_generators = B.shape[1]
+    coefficients = np.zeros((num_generators, A.shape[1]))
+    previous_total = np.inf
     for _ in range(iters):
-        L, Rhs, total = 0.0, 0.0, 0.0
-        for g, (G, _) in zip(groups, stats):
-            a, b = A[g], B[g]
-            r = a + b @ c
-            s = np.sqrt(max(np.sum(r * (G @ r)), 0.0) + 1e-10)
-            total += s
-            Gb = G @ b
-            L = L + b.T @ Gb / s
-            Rhs = Rhs + Gb.T @ a / s
-        c = -np.linalg.solve(L + 1e-9 * np.eye(K), Rhs)
-        if last - total < tol * total:
+        normal_matrix, right_hand_side, total = 0.0, 0.0, 0.0
+        for indices, (covariance, _) in zip(groups, stats):
+            force_terms, gauge_terms = A[indices], B[indices]
+            residual = force_terms + gauge_terms @ coefficients
+            group_scale = np.sqrt(max(np.sum(residual * (covariance @ residual)), 0.0) + 1e-10)
+            total += group_scale
+            weighted_terms = covariance @ gauge_terms
+            normal_matrix = normal_matrix + gauge_terms.T @ weighted_terms / group_scale
+            right_hand_side = right_hand_side + weighted_terms.T @ force_terms / group_scale
+        coefficients = -np.linalg.solve(normal_matrix + 1e-9 * np.eye(num_generators), right_hand_side)
+        if previous_total - total < tol * total:
             break
-        last = total
-    return c
+        previous_total = total
+    return coefficients
 
 
 def means_of(groups, stats, R):

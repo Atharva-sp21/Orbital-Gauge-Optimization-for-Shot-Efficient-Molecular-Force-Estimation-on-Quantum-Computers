@@ -1,5 +1,11 @@
-"""v5 runs. python run_v5.py PART  (p1 | p2). Records saved as they finish."""
-import sys, os, json, time, glob, traceback
+"""Run one experiment batch (p1 through p7), caching each completed record."""
+import glob
+import json
+import os
+import sys
+import time
+import traceback
+
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -27,10 +33,15 @@ def plain(o):
     raise TypeError(type(o))
 
 
+def read_record(path):
+    with open(path, encoding="utf-8") as record:
+        return json.load(record)
+
+
 def cached(tag, fn):
     path = os.path.join(OUT, tag + '.json')
     if os.path.exists(path):
-        return json.load(open(path))
+        return read_record(path)
     t = time.time()
     try:
         rec = fn()
@@ -39,7 +50,8 @@ def cached(tag, fn):
         traceback.print_exc()
         return None
     rec = dict(result=rec, seconds=time.time() - t)
-    json.dump(rec, open(path + '.tmp', 'w'), default=plain)
+    with open(path + '.tmp', 'w', encoding='utf-8') as record:
+        json.dump(rec, record, default=plain)
     os.replace(path + '.tmp', path)
     print(f'{tag}: {rec["seconds"]:.1f} s', flush=True)
     return rec
@@ -56,7 +68,7 @@ def practical_all(filter_fn=lambda m: True):
         m, s = tag.rsplit('_', 1)
         if not filter_fn(m):
             continue
-        X = np.array(json.load(open(f))['result']['X'])
+        X = np.array(read_record(f)['result']['X'])
         cached(f'practical_{tag}', lambda: L.practical_record(m, X))
 
 
@@ -69,14 +81,12 @@ def p1():
 def p2():
     new_main('H10', [5, 6, 7])
     new_main('H2O-631g-9', [3, 4, 5])
-    for s in range(3):
-        cached(f'pi_N2_{s}', lambda: L.pi_orientation_test('N2', L.geometry('N2', 500 + s)))
-    for name, s in (('N2', 0), ('N2', 1), ('H2O-631g', 0), ('H2O-631g', 1), ('H4', 0), ('BeH2', 0)):
-        cached(f'pilotdiag_{name}_{s}', lambda: L.pilot_diagnosis(name, L.geometry(name, 500 + s), seed=s))
+    p3()
     practical_all(lambda m: m not in ('H10', 'H2O-631g-10'))
 
 
 def p3():
+    """Run the nitrogen orientation check and pilot diagnostics."""
     for s in range(3):
         cached(f'pi_N2_{s}', lambda: L.pi_orientation_test('N2', L.geometry('N2', 500 + s)))
     for name, s in (('N2', 0), ('N2', 1), ('H2O-631g', 0), ('H2O-631g', 1), ('H4', 0), ('BeH2', 0)):
@@ -87,7 +97,7 @@ def p4():
     for f in sorted(glob.glob(os.path.join(OUT, 'main_*.json'))):
         tag = os.path.basename(f)[5:-5]
         m, s = tag.rsplit('_', 1)
-        r = json.load(open(f))['result']
+        r = read_record(f)['result']
         if 'pilot:qwc' not in r['budget'] or r['qubits'] > 16:
             continue
         X = np.array(r['X'])
@@ -100,7 +110,7 @@ def p5():
         tag = os.path.basename(f)[5:-5]
         m, s = tag.rsplit('_', 1)
         if m in ('H10', 'H2O-631g-10'):
-            X = np.array(json.load(open(f))['result']['X'])
+            X = np.array(read_record(f)['result']['X'])
             cached(f'practical_{tag}', lambda: L.practical_record(m, X, natural_pauli=False))
 
 
@@ -108,7 +118,7 @@ def p6():
     for f in sorted(glob.glob(os.path.join(OUT, 'stretch_*.json'))):
         tag = os.path.basename(f)[8:-5]
         m, fac = tag.rsplit('_', 1)
-        X = np.array(json.load(open(f))['result']['X'])
+        X = np.array(read_record(f)['result']['X'])
         cached(f'practical_stretch_{tag}', lambda: L.practical_record(m, X))
     p4()
 
@@ -118,7 +128,7 @@ def p7():
         tag = os.path.basename(f)[5:-5]
         m, s = tag.rsplit('_', 1)
         if m in ('H10', 'H2O-631g-10') and not os.path.exists(os.path.join(OUT, f'practical_{tag}.json')):
-            X = np.array(json.load(open(f))['result']['X'])
+            X = np.array(read_record(f)['result']['X'])
             cached(f'practical_{tag}', lambda: L.practical_record(m, X, natural_pauli=False))
 
 

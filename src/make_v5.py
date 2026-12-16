@@ -1,11 +1,14 @@
 """Builds every table, quoted number and figure input of the paper from the JSON records (records/ in the supplement). Usage: python make_v5.py"""
-import json, glob, os, sys, numpy as np, pandas as pd
+import glob
+import json
+import os
+import sys
+
+import numpy as np
+import pandas as pd
 from scipy import stats
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-# records: v5 run folder (or the supplement's records/); earlier-run records: records_v2/; paper folder for outputs
-def _here(name, fallback):
-    return os.path.join(HERE, name) if os.path.isdir(os.path.join(HERE, name)) else fallback
 ROOT = os.path.dirname(HERE)
 
 
@@ -21,7 +24,12 @@ def _records():
 O = _records() + '/'
 P = os.environ.get('GAUGE_PAPER', os.path.join(ROOT, 'paper')) + '/'
 MODELS = os.environ.get('GAUGE_MODELS', os.path.join(ROOT, 'models')) + '/'
-gm = lambda v: float(np.exp(np.log(np.asarray(v, float)).mean()))
+
+
+def geometric_mean(values):
+    return float(np.exp(np.log(np.asarray(values, float)).mean()))
+
+
 snip = {}
 
 
@@ -106,12 +114,12 @@ for m in systems:
     g = D[D.m == m]
     lo, hi = boot(g.bud)
     h = g.dropna(subset=['dffit_same']) if 'dffit_same' in g else g.iloc[:0]
-    S.append(dict(m=m, q=int(g.q.iloc[0]), n=len(g), comp=int(g.comp.iloc[0]), hf=g.hf.mean(), bud=gm(g.bud), lo=lo, hi=hi, worst=g.bud.min(),
-                  p=pval(g.bud), same_qwc=gm(g.same_qwc), same_fc=gm(g.same_fc), same_df=gm(g.same_df),
-                  dffit=gm(h.dffit_same) if len(h) else np.nan, n_dffit=len(h), bud_with_dffit=gm(h.bud_with_dffit) if len(h) else np.nan,
-                  bud_on_subset=gm(h.bud) if len(h) else np.nan, tr_oracle=gm(g.tr_oracle), tr_practical=gm(g.tr_practical),
-                  tr_pauli=gm(g.tr_pauli_practical), pilot_same=gm(g.pilot_same.dropna()) if g.pilot_same.notna().any() else np.nan, pilot_overhead=g.pilot_overhead.median(),
-                  bud_std=gm(g.bud_std), bud_ours=gm(g.bud_ours), bud_std_ar=g.bud_std.mean(), bud_ours_ar=g.bud_ours.mean(), dfpo=g.df_practical_vs_oracle.max(), ours_kind=g.bud_ours_kind.value_counts().index[0],
+    S.append(dict(m=m, q=int(g.q.iloc[0]), n=len(g), comp=int(g.comp.iloc[0]), hf=g.hf.mean(), bud=geometric_mean(g.bud), lo=lo, hi=hi, worst=g.bud.min(),
+                  p=pval(g.bud), same_qwc=geometric_mean(g.same_qwc), same_fc=geometric_mean(g.same_fc), same_df=geometric_mean(g.same_df),
+                  dffit=geometric_mean(h.dffit_same) if len(h) else np.nan, n_dffit=len(h), bud_with_dffit=geometric_mean(h.bud_with_dffit) if len(h) else np.nan,
+                  bud_on_subset=geometric_mean(h.bud) if len(h) else np.nan, tr_oracle=geometric_mean(g.tr_oracle), tr_practical=geometric_mean(g.tr_practical),
+                  tr_pauli=geometric_mean(g.tr_pauli_practical), pilot_same=geometric_mean(g.pilot_same.dropna()) if g.pilot_same.notna().any() else np.nan, pilot_overhead=g.pilot_overhead.median(),
+                  bud_std=geometric_mean(g.bud_std), bud_ours=geometric_mean(g.bud_ours), bud_std_ar=g.bud_std.mean(), bud_ours_ar=g.bud_ours.mean(), dfpo=g.df_practical_vs_oracle.max(), ours_kind=g.bud_ours_kind.value_counts().index[0],
                   std_kind=g.bud_std_kind.value_counts().index[0]))
 S = pd.DataFrame(S)
 S.to_csv(P + 'per_system.csv', index=False)
